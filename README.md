@@ -21,10 +21,12 @@ You need PostgreSQL and Node 24.15+ (22.22.3+ also works). Run every command fro
    docker run -d --name callback-desk-db -e POSTGRES_PASSWORD=postgres -p 127.0.0.1:5433:5432 postgres:17-alpine
    ```
 
-3. Set the database URLs. If you use your own server, edit them in `api/.env`.
+3. Create the env files. If you use your own database server, edit the URLs in `api/.env`. If the API runs
+   somewhere else, edit `API_URL` in `web/.env`.
 
    ```bash
    cp api/.env.example api/.env
+   cp web/.env.example web/.env
    ```
 
 4. Create the tables and the five agents. Run this again whenever you want to reset the database.
