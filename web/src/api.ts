@@ -1,5 +1,3 @@
-import { useEffect, useState } from 'react'
-
 export type Status = 'WAITING' | 'ASSIGNED' | 'DONE'
 
 export type Callback = {
@@ -12,6 +10,13 @@ export type Callback = {
   createdAt: string
 }
 
+export type NewCallback = {
+  customerName: string
+  phone: string
+  language: string
+  requestKey: string
+}
+
 export type Agent = {
   id: number
   name: string
@@ -20,6 +25,8 @@ export type Agent = {
   maxOpen: number
   openCount: number
 }
+
+export const PAGE_SIZE = 10
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init).catch(() => null)
@@ -31,27 +38,21 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body
 }
 
-export const post = <T>(path: string, body?: unknown) =>
+const post = <T>(path: string, body?: unknown) =>
   request<T>(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
 
-export function useLoad<T>(path: string, version: number) {
-  const key = `${version} ${path}`
-  const [result, setResult] = useState<{ key?: string; data?: T; error?: string }>({})
+export const getAgents = () => request<Agent[]>('/agents')
 
-  useEffect(() => {
-    let outdated = false
-    request<T>(path).then(
-      (data) => !outdated && setResult({ key, data }),
-      (error: Error) => !outdated && setResult({ key, error: error.message }),
-    )
-    return () => {
-      outdated = true
-    }
-  }, [key, path])
+export const getCallbacks = (status: Status | '', page: number) =>
+  request<{ items: Callback[]; total: number }>(
+    `/callbacks?status=${status}&page=${page}&pageSize=${PAGE_SIZE}`,
+  )
 
-  return { ...result, loading: result.key !== key }
-}
+export const createCallback = (callback: NewCallback) => post<Callback>('/callbacks', callback)
+
+export const changeCallback = (id: number, action: 'assign' | 'complete') =>
+  post<Callback>(`/callbacks/${id}/${action}`)

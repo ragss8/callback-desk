@@ -1,35 +1,43 @@
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { type Agent, type Callback, type Status, post, useLoad } from './api.ts'
+import { type Callback, PAGE_SIZE, type Status, changeCallback, getAgents, getCallbacks } from './api.ts'
 
-const PAGE_SIZE = 10
 const STATUS_LABELS: Record<Status, string> = {
   WAITING: 'Waiting',
   ASSIGNED: 'Assigned',
   DONE: 'Done',
 }
 
-type Props = { version: number; agents?: Agent[]; onChange: () => void }
-
-export function CallbackList({ version, agents, onChange }: Props) {
+export function CallbackList() {
   const [status, setStatus] = useState<Status | ''>('')
   const [page, setPage] = useState(1)
-  const [actionError, setActionError] = useState('')
-  const { data, error, loading } = useLoad<{ items: Callback[]; total: number }>(
-    `/callbacks?status=${status}&page=${page}&pageSize=${PAGE_SIZE}`,
-    version,
-  )
-  const pages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE))
-  if (data && !loading && page > pages) setPage(pages)
 
-  async function act(callback: Callback, action: 'assign' | 'complete') {
-    setActionError('')
-    try {
-      await post(`/callbacks/${callback.id}/${action}`)
-    } catch (error) {
-      setActionError(`#${callback.id} ${callback.customerName}: ${(error as Error).message}`)
-    }
-    onChange()
-  }
+  const queryClient = useQueryClient()
+  const { data: agents } = useQuery({ queryKey: ['agents'], queryFn: getAgents })
+  const callbacks = useQuery({
+    queryKey: ['callbacks', status, page],
+    queryFn: () => getCallbacks(status, page),
+    placeholderData: keepPreviousData,
+  })
+  const change = useMutation({
+    mutationFn: ({ callback, action }: { callback: Callback; action: 'assign' | 'complete' }) =>
+      changeCallback(callback.id, action),
+    onSettled: () => queryClient.invalidateQueries(),
+  })
+
+  const { data } = callbacks
+  const pages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE))
+  if (data && !callbacks.isPlaceholderData && page > pages) setPage(pages)
+
+  const actionButton = (callback: Callback, action: 'assign' | 'complete', label: string) => (
+    <button
+      disabled={change.isPending}
+      // Ignore the second click of a double-click.
+      onClick={(event) => event.detail <= 1 && change.mutate({ callback, action })}
+    >
+      {change.isPending && change.variables.callback.id === callback.id ? 'Working…' : label}
+    </button>
+  )
 
   return (
     <section>
@@ -54,24 +62,24 @@ export function CallbackList({ version, agents, onChange }: Props) {
         </label>
       </header>
 
-      {actionError && (
+      {change.error && (
         <p className="error" role="alert">
-          {actionError}
+          #{change.variables.callback.id} {change.variables.callback.customerName}: {change.error.message}
         </p>
       )}
-      {error && (
+      {callbacks.error && (
         <p className="error" role="alert">
-          {error} <button onClick={onChange}>Retry</button>
+          {callbacks.error.message} <button onClick={() => callbacks.refetch()}>Retry</button>
         </p>
       )}
-      {!data && !error && <p>Loading callbacks…</p>}
+      {callbacks.isPending && <p>Loading callbacks…</p>}
       {data?.total === 0 && (
         <p>{status ? `No ${STATUS_LABELS[status].toLowerCase()} callbacks.` : 'No callbacks yet.'}</p>
       )}
 
       {data && data.items.length > 0 && (
         <div className="scroll">
-          <table aria-busy={loading}>
+          <table aria-busy={callbacks.isFetching}>
             <thead>
               <tr>
                 <th>#</th>
@@ -94,15 +102,11 @@ export function CallbackList({ version, agents, onChange }: Props) {
                   <td>
                     <span className={`status ${callback.status}`}>{STATUS_LABELS[callback.status]}</span>
                   </td>
-                  <td>{agents?.find((agent) => agent.id === callback.agentId)?.name ?? callback.agentId ?? '–'}</td>
+                  <td>{agents?.find((agent) => agent.id === callback.agentId)?.name ?? '–'}</td>
                   <td>{new Date(callback.createdAt).toLocaleString()}</td>
                   <td>
-                    {callback.status === 'WAITING' && (
-                      <ActionButton label="Assign" disabled={loading} onAction={() => act(callback, 'assign')} />
-                    )}
-                    {callback.status === 'ASSIGNED' && (
-                      <ActionButton label="Complete" disabled={loading} onAction={() => act(callback, 'complete')} />
-                    )}
+                    {callback.status === 'WAITING' && actionButton(callback, 'assign', 'Assign')}
+                    {callback.status === 'ASSIGNED' && actionButton(callback, 'complete', 'Complete')}
                   </td>
                 </tr>
               ))}
@@ -125,25 +129,5 @@ export function CallbackList({ version, agents, onChange }: Props) {
         </nav>
       )}
     </section>
-  )
-}
-
-type ActionButtonProps = { label: string; disabled: boolean; onAction: () => Promise<void> }
-
-function ActionButton({ label, disabled, onAction }: ActionButtonProps) {
-  const [busy, setBusy] = useState(false)
-  return (
-    <button
-      disabled={busy || disabled}
-      onClick={async (event) => {
-        // Ignore the second click of a double-click.
-        if (event.detail > 1) return
-        setBusy(true)
-        await onAction()
-        setBusy(false)
-      }}
-    >
-      {busy ? 'Working…' : label}
-    </button>
   )
 }

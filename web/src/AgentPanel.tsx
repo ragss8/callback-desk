@@ -1,17 +1,21 @@
-import type { Agent } from './api.ts'
+import { useQuery } from '@tanstack/react-query'
+import { getAgents } from './api.ts'
 
-type Props = { agents?: Agent[]; error?: string; onRetry: () => void }
+export function AgentPanel() {
+  const { data: agents, error, isPending, refetch } = useQuery({
+    queryKey: ['agents'],
+    queryFn: getAgents,
+  })
 
-export function AgentPanel({ agents, error, onRetry }: Props) {
   return (
     <section>
       <h2>Agents</h2>
       {error && (
         <p className="error" role="alert">
-          {error} <button onClick={onRetry}>Retry</button>
+          {error.message} <button onClick={() => refetch()}>Retry</button>
         </p>
       )}
-      {!agents && !error && <p>Loading agents…</p>}
+      {isPending && <p>Loading agents…</p>}
       {agents?.length === 0 && <p>No agents. Run npm run db:reset to add them.</p>}
       <ul className="agents">
         {agents?.map((agent) => (

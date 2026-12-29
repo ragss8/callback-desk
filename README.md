@@ -2,7 +2,8 @@
 
 Takes customer callback requests and assigns each one to a suitable agent.
 
-NestJS 12, Prisma 7 and PostgreSQL in `api/`, React 19 and Vite in `web/`.
+NestJS 12, Prisma 7 and PostgreSQL in `api/`. React 19 and Vite in `web/`, with React Query for loading
+and refreshing data and React Hook Form for the form.
 
 ## Install, reset, run and test
 
@@ -67,31 +68,31 @@ The tests use their own database (`TEST_DATABASE_URL`), so your data is not touc
 The risk is "check, then write". Two requests both count one open callback for Asha, both see a free
 place, and both assign to her. She now has three, over her limit of two.
 
-**Assign** runs in one transaction, in this order
+The answer is **one lock per language**. Create, assign and complete each run in one transaction and take
+that lock before they check anything, so requests for the same language go one at a time
 ([callbacks.service.ts](api/src/callbacks/callbacks.service.ts),
-[agents.service.ts](api/src/agents/agents.service.ts)):
+[agents.service.ts](api/src/agents/agents.service.ts)).
 
-1. Lock the callback, then check it is `WAITING`. A second request for the same callback waits here,
-   then sees `ASSIGNED` and gets `ALREADY_ASSIGNED`.
-2. Look for a free agent without locking. If everyone is full, return `NO_AGENT_AVAILABLE` now rather
-   than queue for a lock. This look only ever says no: a yes is checked again in step 4.
-3. Lock one agent row for that language, always the lowest active ID. A second assign for that
-   language waits here until the first one commits.
-4. Count open callbacks again and pick the agent. The count is a new statement, and under
-   `READ COMMITTED` (the PostgreSQL default) a new statement sees everything committed so far, so it includes the assign we
-   just waited for.
-5. Update the callback and add its history event, then commit. If anything fails, neither is saved.
+**Assign**, step by step:
 
-Prisma has no method for `SELECT … FOR UPDATE`, so both locks are updates that change nothing: in
-PostgreSQL an updated row stays locked until the transaction ends. That keeps raw SQL out of the services.
+1. Lock the language. A second request for that language waits here until the first one commits.
+2. Read the callback's status. If it is not `WAITING`, return `ALREADY_ASSIGNED`.
+3. Count open callbacks and pick the agent. Under `READ COMMITTED` (the PostgreSQL default) each query
+   sees everything committed so far, so the count includes the request we just waited for.
+4. Update the callback and add its history event, then commit. If anything fails, neither is saved.
 
-**Complete** locks the callback row in the same way, so 20 clicks complete it once.
+**Complete** takes the same lock, checks the callback is `ASSIGNED` and marks it `DONE`, so 20 clicks
+complete it once.
 
 **Create** inserts first and relies on the unique index on `request_key`. If the key exists, the insert
 fails and we return the original with 200. Looking for the key first would leave a gap in which two
-requests both find nothing.
+requests both find nothing. It then takes the lock and assigns the new callback if an agent is free.
 
-Deadlocks are avoided because every request locks in the same order: callback, then one agent row.
+The lock is the row of the agent with the lowest ID for that language. Prisma has no method for
+`SELECT … FOR UPDATE`, so we update that row without changing it: in PostgreSQL an updated row stays
+locked until the transaction ends. That keeps raw SQL out of the services.
+
+No request ever needs two language locks, so two requests cannot deadlock by waiting for each other.
 
 A `CHECK` in the database also guarantees that `agent_id` is empty exactly while a callback waits.
 
@@ -104,14 +105,18 @@ A `CHECK` in the database also guarantees that `agent_id` is empty exactly while
 | An `open_count` column on agents | A second copy of the truth that can drift. Counting is cheap because agents hold few open callbacks and `(status, id)` is indexed |
 | Row locks (chosen) | Simple to explain, needs no retries, and works with several copies of the API |
 
-The cost is that assigns for the same language run one after another. Different languages do not wait
+The cost is that requests for the same language run one after another. Different languages do not wait
 for each other. The transaction wait time is raised to 15 seconds so that a large burst queues rather
 than fails.
 
 ## Choices where the brief was open
 
+- A new callback is assigned straight away when an agent is free, so `POST /callbacks` can return
+  `ASSIGNED`. If nobody is free it stays `WAITING`.
+- Waiting callbacks are assigned by hand with the Assign button. Completing a callback frees the agent's
+  place but does not assign the next one.
 - A repeated `requestKey` returns the original even if the other fields differ. Invalid input is still 400.
-- An ID that is not a number returns 400. `/events` for an unknown callback returns an empty list.
+- An ID that is not a number returns 400.
 - `page` defaults to 1 and `pageSize` to 20. An unknown `status` or a page below 1 returns 400. An
   empty value (`?status=`) means "not given".
 - A finished callback keeps its `agentId`, so you can see who handled it.
@@ -122,11 +127,10 @@ than fails.
 
 ## Left out, and what I would do next
 
-- **Automatic assignment.** When a place opens, waiting callbacks still need a click. I would assign the
-  oldest waiting one inside the complete transaction.
-- **Live updates.** The screen reloads after your own actions, not after someone else's. I would add
+- **Live updates.** The screen reloads after your own actions and when you return to the tab, not the
+  moment someone else changes something. I would add
   polling first, then server-sent events if polling is not enough.
-- **History on screen.** The API has it, the page does not show it.
+- **Reading the history.** Every change is saved in the events table, but no endpoint or page shows it.
 - **Tests for the React screen.** The automated tests cover the API only.
 - Login, deployment and rate limiting, which the brief excludes or does not ask for.
 # callback-desk

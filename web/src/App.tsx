@@ -1,22 +1,24 @@
-import { useState } from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AgentPanel } from './AgentPanel.tsx'
 import { CallbackList } from './CallbackList.tsx'
 import { CreateForm } from './CreateForm.tsx'
-import { type Agent, useLoad } from './api.ts'
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: { retry: false, networkMode: 'always' },
+    mutations: { networkMode: 'always' },
+  },
+})
 
 export default function App() {
-  const [version, setVersion] = useState(0)
-  const refresh = () => setVersion((v) => v + 1)
-  const agents = useLoad<Agent[]>('/agents', version)
-
   return (
-    <>
+    <QueryClientProvider client={queryClient}>
       <h1>Callback desk</h1>
       <div className="top">
-        <CreateForm onCreated={refresh} />
-        <AgentPanel agents={agents.data} error={agents.error} onRetry={refresh} />
+        <CreateForm />
+        <AgentPanel />
       </div>
-      <CallbackList version={version} agents={agents.data} onChange={refresh} />
-    </>
+      <CallbackList />
+    </QueryClientProvider>
   )
 }

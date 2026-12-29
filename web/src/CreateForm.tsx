@@ -1,69 +1,53 @@
-import { type FormEvent, useState } from 'react'
-import { type Callback, post } from './api.ts'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useForm } from 'react-hook-form'
+import { createCallback } from './api.ts'
 
-const newDraft = () => ({
+const emptyForm = () => ({
   customerName: '',
   phone: '',
   language: '',
-  requestKey: crypto.randomUUID(),
+  requestKey: crypto.randomUUID() as string,
 })
-type Draft = ReturnType<typeof newDraft>
-type Field = Exclude<keyof Draft, 'requestKey'>
 
-function validate(draft: Draft) {
-  const errors: Partial<Record<Field, string>> = {}
-  if (!draft.customerName.trim()) errors.customerName = 'Enter the customer’s name'
-  if (!/^[0-9]{10}$/.test(draft.phone)) errors.phone = 'Enter exactly 10 digits'
-  if (!draft.language) errors.language = 'Choose a language'
-  return errors
+const rules = {
+  customerName: { validate: (value: string) => !!value.trim() || 'Enter the customer’s name' },
+  phone: { validate: (value: string) => /^\d{10}$/.test(value) || 'Enter exactly 10 digits' },
+  language: { required: 'Choose a language' },
 }
 
-export function CreateForm({ onCreated }: { onCreated: () => void }) {
-  const [draft, setDraft] = useState(newDraft)
-  const [showErrors, setShowErrors] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [result, setResult] = useState<{ created?: string; error?: string }>({})
-  const errors = showErrors ? validate(draft) : {}
+export function CreateForm() {
+  const queryClient = useQueryClient()
+  const { register, handleSubmit, reset, setValue, formState } = useForm({
+    defaultValues: emptyForm(),
+  })
+  const create = useMutation({
+    mutationFn: createCallback,
+    onSuccess: () => {
+      reset(emptyForm())
+      return queryClient.invalidateQueries()
+    },
+  })
 
-  const edit = (field: Field, value: string) =>
-    setDraft({ ...draft, [field]: value, requestKey: crypto.randomUUID() })
-
-  async function submit(event: FormEvent) {
-    event.preventDefault()
-    setResult({})
-    setShowErrors(true)
-    if (Object.keys(validate(draft)).length > 0) return
-
-    setSaving(true)
-    try {
-      const callback = await post<Callback>('/callbacks', draft)
-      setResult({ created: `Callback #${callback.id} for ${callback.customerName} created` })
-      setDraft(newDraft())
-      setShowErrors(false)
-      onCreated()
-    } catch (error) {
-      setResult({ error: (error as Error).message })
-    }
-    setSaving(false)
-  }
-
-  const field = (name: Field) => ({
+  const field = (name: keyof typeof rules) => ({
+    ...register(name, rules[name]),
     id: name,
-    value: draft[name],
-    onChange: (event: { target: { value: string } }) => edit(name, event.target.value),
-    'aria-invalid': Boolean(errors[name]),
+    'aria-invalid': !!formState.errors[name],
     'aria-describedby': `${name}-error`,
   })
-  const fieldError = (name: Field) => (
+  const fieldError = (name: keyof typeof rules) => (
     <small id={`${name}-error`} className="error">
-      {errors[name]}
+      {formState.errors[name]?.message}
     </small>
   )
 
   return (
     <section>
       <h2>New callback</h2>
-      <form onSubmit={submit} noValidate>
+      <form
+        onSubmit={handleSubmit((callback) => create.mutate(callback), create.reset)}
+        onChange={() => setValue('requestKey', crypto.randomUUID())}
+        noValidate
+      >
         <label htmlFor="customerName">Customer name</label>
         <input {...field('customerName')} autoComplete="off" />
         {fieldError('customerName')}
@@ -82,17 +66,24 @@ export function CreateForm({ onCreated }: { onCreated: () => void }) {
         {fieldError('language')}
 
         <button
-          disabled={saving}
+          disabled={create.isPending}
           // Ignore the second click of a double-click.
           onClick={(event) => event.detail > 1 && event.preventDefault()}
         >
-          {saving ? 'Creating…' : 'Create callback'}
+          {create.isPending ? 'Creating…' : 'Create callback'}
         </button>
       </form>
-      {result.created && <p role="status">{result.created}</p>}
-      {result.error && (
+      {create.data && (
+        <p role="status">
+          Callback #{create.data.id} for {create.data.customerName} created
+          {create.data.status === 'WAITING'
+            ? `. No ${create.data.language} agent was free, so it was left waiting.`
+            : ' and assigned.'}
+        </p>
+      )}
+      {create.error && (
         <p className="error" role="alert">
-          {result.error}
+          {create.error.message}
         </p>
       )}
     </section>

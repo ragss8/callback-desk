@@ -30,11 +30,6 @@ export class CallbacksController {
     return this.callbacksService.findAll(query);
   }
 
-  @Get(':id/events')
-  findEvents(@Param('id', ParseIntPipe) id: number) {
-    return this.callbacksService.findEvents(id);
-  }
-
   @Post(':id/assign')
   @HttpCode(200)
   assign(@Param('id', ParseIntPipe) id: number) {

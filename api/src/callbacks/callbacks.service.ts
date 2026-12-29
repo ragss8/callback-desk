@@ -58,14 +58,6 @@ export class CallbacksService {
     });
   }
 
-  findEvents(callbackId: number) {
-    return this.prisma.callbackEvent.findMany({
-      where: { callbackId },
-      select: { type: true, createdAt: true },
-      orderBy: { id: 'asc' },
-    });
-  }
-
   assign(id: number) {
     return this.prisma.$transaction(async (tx) => {
       const callback = await this.lockCallback(id, tx);
