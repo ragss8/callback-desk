@@ -70,8 +70,7 @@ place, and both assign to her. She now has three, over her limit of two.
 
 The answer is **one lock per language**. Create, assign and complete each run in one transaction and take
 that lock before they check anything, so requests for the same language go one at a time
-([callbacks.service.ts](api/src/callbacks/callbacks.service.ts),
-[agents.service.ts](api/src/agents/agents.service.ts)).
+([callbacks.service.ts](api/src/callbacks/callbacks.service.ts)).
 
 **Assign**, step by step:
 

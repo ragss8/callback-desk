@@ -24,17 +24,27 @@ afterAll(() => app.close());
 
 const ravi = { customerName: 'Ravi', phone: '9876543210', language: 'hindi' };
 
-async function create(language = 'hindi'): Promise<number> {
-  const requestKey = crypto.randomUUID();
-  const { body } = await api.post('/callbacks').send({ ...ravi, language, requestKey }).expect(201);
-  return body.id;
+const create = (language = 'hindi') =>
+  api.post('/callbacks').send({ ...ravi, language, requestKey: crypto.randomUUID() });
+async function createWaiting(language = 'hindi') {
+  const { id } = await prisma.callback.create({
+    data: {
+      ...ravi,
+      language,
+      requestKey: crypto.randomUUID(),
+      events: { create: { type: 'CREATED' } },
+    },
+  });
+  return id;
 }
-const createMany = (count: number, language?: string) =>
-  Promise.all(Array.from({ length: count }, () => create(language)));
+const createManyWaiting = (count: number, language?: string) =>
+  Promise.all(Array.from({ length: count }, () => createWaiting(language)));
 const assign = (id: number) => api.post(`/callbacks/${id}/assign`);
 const complete = (id: number) => api.post(`/callbacks/${id}/complete`);
 const eventTypes = async (id: number) =>
-  (await api.get(`/callbacks/${id}/events`).expect(200)).body.map((e: { type: string }) => e.type);
+  (
+    await prisma.callbackEvent.findMany({ where: { callbackId: id }, orderBy: { id: 'asc' } })
+  ).map((event) => event.type);
 const openCounts = async () =>
   (await api.get('/agents').expect(200)).body.map((a: { openCount: number }) => a.openCount);
 const tally = (responses: request.Response[]) =>
@@ -44,15 +54,22 @@ const tally = (responses: request.Response[]) =>
   }, {});
 
 describe('create', () => {
-  it('returns the new callback, waiting and without an agent', async () => {
+  it('returns the new callback, already assigned to a free agent', async () => {
     const { body } = await api.post('/callbacks').send({ ...ravi, requestKey: 'a' }).expect(201);
     expect(body).toEqual({
       id: expect.any(Number),
       ...ravi,
-      status: 'WAITING',
-      agentId: null,
+      status: 'ASSIGNED',
+      agentId: 1,
       createdAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
     });
+    expect(await eventTypes(body.id)).toEqual(['CREATED', 'ASSIGNED']);
+  });
+
+  it('leaves the new callback waiting when nobody is free', async () => {
+    await create('kannada').expect(201);
+    const { body } = await create('kannada').expect(201);
+    expect(body).toMatchObject({ status: 'WAITING', agentId: null });
     expect(await eventTypes(body.id)).toEqual(['CREATED']);
   });
 
@@ -80,14 +97,14 @@ describe('create', () => {
     expect(tally(responses)).toEqual({ 201: 1, 200: 19 });
     expect(new Set(responses.map((r) => r.body.id)).size).toBe(1);
     expect(await prisma.callback.count()).toBe(1);
-    expect(await prisma.callbackEvent.count()).toBe(1);
+    expect(await prisma.callbackEvent.count()).toBe(2);
   });
 });
 
 describe('list', () => {
   it('filters, pages and puts the newest first', async () => {
     const ids: number[] = [];
-    for (let i = 0; i < 5; i++) ids.push(await create());
+    for (let i = 0; i < 5; i++) ids.push(await createWaiting());
     const [first, second, third] = ids;
     await assign(third).expect(200);
 
@@ -104,25 +121,28 @@ describe('list', () => {
 describe('assign and complete', () => {
   it('picks the fewest open, then the lowest ID, and never an inactive agent', async () => {
     const agentIds: (number | string)[] = [];
-    for (const id of await createMany(5)) {
+    for (const id of await createManyWaiting(5)) {
       const { body } = await assign(id);
       agentIds.push(body.agentId ?? body.code);
     }
     expect(agentIds).toEqual([1, 2, 1, 2, 'NO_AGENT_AVAILABLE']);
   });
 
-  it('leaves the callback waiting when nobody is free, until a place opens', async () => {
-    const [first, second] = await createMany(2, 'kannada');
+  it('leaves a callback waiting when nobody is free, until it is assigned by hand', async () => {
+    const [first, second] = [await createWaiting('kannada'), await createWaiting('kannada')];
     await assign(first).expect(200);
     expect((await assign(second).expect(409)).body.code).toBe('NO_AGENT_AVAILABLE');
-    expect(await eventTypes(second)).toEqual(['CREATED']);
 
     await complete(first).expect(200);
+    expect(await eventTypes(second)).toEqual(['CREATED']);
+    expect(await openCounts()).toEqual([0, 0, 0, 0, 0]);
+
     expect((await assign(second).expect(200)).body).toMatchObject({ status: 'ASSIGNED', agentId: 4 });
+    expect(await eventTypes(second)).toEqual(['CREATED', 'ASSIGNED']);
   });
 
   it('allows only WAITING to ASSIGNED to DONE and records each step', async () => {
-    const id = await create();
+    const id = await createWaiting();
     expect((await complete(id).expect(409)).body.code).toBe('NOT_ASSIGNED');
     await assign(id).expect(200);
     expect((await assign(id).expect(409)).body.code).toBe('ALREADY_ASSIGNED');
@@ -140,23 +160,30 @@ describe('assign and complete', () => {
 
 describe('simultaneous requests', () => {
   it('never takes an agent over the limit', async () => {
-    const hindi = await createMany(30);
-    const tamil = await createMany(10, 'tamil');
+    const hindi = await createManyWaiting(30);
+    const tamil = await createManyWaiting(10, 'tamil');
     const responses = await Promise.all([...hindi, ...tamil].map((id) => assign(id)));
 
     expect(tally(responses)).toEqual({ 200: 7, NO_AGENT_AVAILABLE: 33 });
     expect(await openCounts()).toEqual([2, 2, 0, 0, 3]);
   });
 
+  it('never takes an agent over the limit when 30 callbacks are created at once', async () => {
+    const responses = await Promise.all(Array.from({ length: 30 }, () => create()));
+    expect(responses.every((response) => response.status === 201)).toBe(true);
+    expect(responses.filter((response) => response.body.status === 'ASSIGNED')).toHaveLength(4);
+    expect(await openCounts()).toEqual([2, 2, 0, 0, 0]);
+  });
+
   it('assigns one callback once when 20 requests arrive for it', async () => {
-    const id = await create('kannada');
+    const id = await createWaiting('kannada');
     const responses = await Promise.all(Array.from({ length: 20 }, () => assign(id)));
     expect(tally(responses)).toEqual({ 200: 1, ALREADY_ASSIGNED: 19 });
     expect(await eventTypes(id)).toEqual(['CREATED', 'ASSIGNED']);
   });
 
   it('completes one callback once when 20 requests arrive for it', async () => {
-    const id = await create();
+    const id = await createWaiting();
     await assign(id);
     const responses = await Promise.all(Array.from({ length: 20 }, () => complete(id)));
     expect(tally(responses)).toEqual({ 200: 1, NOT_ASSIGNED: 19 });
