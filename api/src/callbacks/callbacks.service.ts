@@ -130,17 +130,16 @@ export class CallbacksService {
   }
 
   // Assigns a free agent to the callback if one is available, otherwise returns undefined.
-  private async assignFreeAgent(id: number, language: string, tx: Prisma.TransactionClient) {
+  private async assignFreeAgent(callbackId: number, language: string, tx: Prisma.TransactionClient) {
     // Picks a free agent for the given language with the fewest open callbacks.
     const agents = await this.agentsService.findAll({ language, isActive: true }, tx);
-    const agent = agents
-      .filter((agent) => agent.openCount < agent.maxOpen)
-      .sort((a, b) => a.openCount - b.openCount || a.id - b.id)
-      .at(0);
+    const [agent] = agents
+      .filter(({ openCount, maxOpen }) => openCount < maxOpen)
+      .sort((a, b) => a.openCount - b.openCount);
     if (!agent) return undefined;
 
     return tx.callback.update({
-      where: { id },
+      where: { id: callbackId },
       data: { status: 'ASSIGNED', agentId: agent.id },
       select: callbackSelect,
     });
