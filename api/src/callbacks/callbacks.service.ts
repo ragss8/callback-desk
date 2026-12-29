@@ -64,19 +64,23 @@ export class CallbacksService {
 
   assign(id: number) {
     return this.prisma.$transaction(async (tx) => {
-      const callback = await this.lockCallback(id, tx);
-      if (callback.status !== 'WAITING') {
+      const { language } = await this.findOne(id, tx);
+      await this.lockLanguage(language, tx);
+
+      // Reads the callback again after the lock, because its status may have changed while waiting.
+      const { status } = await this.findOne(id, tx);
+      if (status !== 'WAITING') {
         throw new ConflictException({
           code: 'ALREADY_ASSIGNED',
           message: 'This callback has already been assigned',
         });
       }
 
-      const assigned = await this.assignFreeAgent(id, callback.language, tx);
+      const assigned = await this.assignFreeAgent(id, language, tx);
       if (!assigned) {
         throw new ConflictException({
           code: 'NO_AGENT_AVAILABLE',
-          message: `No ${callback.language} agent is free right now. The callback is still waiting.`,
+          message: `No ${language} agent is free right now. The callback is still waiting.`,
         });
       }
 
@@ -84,34 +88,29 @@ export class CallbacksService {
     });
   }
 
-  complete(id: number) {
-    return this.prisma.$transaction(async (tx) => {
-      const callback = await this.lockCallback(id, tx);
-      if (callback.status !== 'ASSIGNED') {
-        throw new ConflictException({
-          code: 'NOT_ASSIGNED',
-          message: 'Only an assigned callback can be completed',
-        });
-      }
+  async complete(id: number) {
+    // Only matches an assigned callback, so repeated clicks complete it once.
+    const [completed] = await this.prisma.callback.updateManyAndReturn({
+      where: { id, status: 'ASSIGNED' },
+      data: { status: 'DONE' },
+      select: callbackSelect,
+    });
+    if (completed) return completed;
 
-      return tx.callback.update({
-        where: { id },
-        data: { status: 'DONE' },
-        select: callbackSelect,
-      });
+    await this.findOne(id);
+    throw new ConflictException({
+      code: 'NOT_ASSIGNED',
+      message: 'Only an assigned callback can be completed',
     });
   }
 
-  // Reads the callback again after the lock, because its status may have changed while waiting.
-  private async lockCallback(id: number, tx: Prisma.TransactionClient) {
-    const callback = await tx.callback.findUnique({ where: { id }, select: { language: true } });
-    if (!callback) throw new NotFoundException('Callback not found');
-
-    await this.lockLanguage(callback.language, tx);
-    return tx.callback.findUniqueOrThrow({
+  private async findOne(id: number, tx: Prisma.TransactionClient = this.prisma) {
+    const callback = await tx.callback.findUnique({
       where: { id },
       select: { status: true, language: true },
     });
+    if (!callback) throw new NotFoundException('Callback not found');
+    return callback;
   }
 
   // Locks the language for the first agent found with that language by incrementing maxOpen by 0.

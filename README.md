@@ -68,8 +68,8 @@ The tests use their own database (`TEST_DATABASE_URL`), so your data is not touc
 The risk is "check, then write". Two requests both count one open callback for Asha, both see a free
 place, and both assign to her. She now has three, over her limit of two.
 
-The answer is **one lock per language**. Create, assign and complete each run in one transaction and take
-that lock before they check anything, so requests for the same language go one at a time
+The answer is **one lock per language**. Create and assign each run in one transaction and take that lock
+before they count anything, so requests for the same language go one at a time
 ([callbacks.service.ts](api/src/callbacks/callbacks.service.ts)).
 
 **Assign**, step by step:
@@ -80,8 +80,8 @@ that lock before they check anything, so requests for the same language go one a
    sees everything committed so far, so the count includes the request we just waited for.
 4. Update the callback and commit.
 
-**Complete** takes the same lock, checks the callback is `ASSIGNED` and marks it `DONE`, so 20 clicks
-complete it once.
+**Complete** needs no lock, because it only frees a place. It is one update that only matches an `ASSIGNED`
+callback, so 20 clicks complete it once.
 
 **Create** inserts first and relies on the unique index on `request_key`. If the key exists, the insert
 fails and we return the original with 200. Looking for the key first would leave a gap in which two
@@ -104,7 +104,7 @@ A `CHECK` in the database also guarantees that `agent_id` is empty exactly while
 | An `open_count` column on agents | A second copy of the truth that can drift. Counting is cheap because agents hold few open callbacks and `(status, id)` is indexed |
 | Row locks (chosen) | Simple to explain, needs no retries, and works with several copies of the API |
 
-The cost is that requests for the same language run one after another. Different languages do not wait
+The cost is that creates and assigns for the same language run one after another. Different languages do not wait
 for each other. The transaction wait time is raised to 15 seconds so that a large burst queues rather
 than fails.
 
