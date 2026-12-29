@@ -34,7 +34,7 @@ export class CallbacksService {
           },
           select: callbackSelect,
         });
-        await this.lockLanguage(dto.language, tx);
+        await this.lockFirstAgent(dto.language, tx);
         const assigned = await this.assignFreeAgent(waiting.id, dto.language, tx);
         return assigned ?? waiting;
       });
@@ -65,7 +65,7 @@ export class CallbacksService {
   assign(id: number) {
     return this.prisma.$transaction(async (tx) => {
       const { language } = await this.findOne(id, tx);
-      await this.lockLanguage(language, tx);
+      await this.lockFirstAgent(language, tx);
 
       // Reads the callback again after the lock, because its status may have changed while waiting.
       const { status } = await this.findOne(id, tx);
@@ -113,8 +113,8 @@ export class CallbacksService {
     return callback;
   }
 
-  // Locks the language for the first agent found with that language by incrementing maxOpen by 0.
-  private async lockLanguage(language: string, tx: Prisma.TransactionClient) {
+  // Locks the first agent found with that language by incrementing maxOpen by 0, so requests for the same language wait for each other.
+  private async lockFirstAgent(language: string, tx: Prisma.TransactionClient) {
     const agent = await tx.agent.findFirst({
       where: { language },
       select: { id: true },
