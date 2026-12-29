@@ -20,7 +20,7 @@ export class CallbacksService {
   constructor(
     private readonly prisma: DatabaseService,
     private readonly agentsService: AgentsService,
-  ) {}
+  ) { }
 
   async create(dto: CreateCallbackDto) {
     try {
@@ -102,17 +102,6 @@ export class CallbacksService {
     });
   }
 
-  private async assignFreeAgent(id: number, language: string, tx: Prisma.TransactionClient) {
-    const agent = await this.pickFree(language, tx);
-    if (!agent) return undefined;
-
-    return tx.callback.update({
-      where: { id },
-      data: { status: 'ASSIGNED', agentId: agent.id },
-      select: callbackSelect,
-    });
-  }
-
   // Reads the callback again after the lock, because its status may have changed while waiting.
   private async lockCallback(id: number, tx: Prisma.TransactionClient) {
     const callback = await tx.callback.findUnique({ where: { id }, select: { language: true } });
@@ -140,12 +129,20 @@ export class CallbacksService {
     });
   }
 
-  // Picks a free agent for the given language with the fewest open callbacks.
-  private async pickFree(language: string, tx: Prisma.TransactionClient) {
+  // Assigns a free agent to the callback if one is available, otherwise returns undefined.
+  private async assignFreeAgent(id: number, language: string, tx: Prisma.TransactionClient) {
+    // Picks a free agent for the given language with the fewest open callbacks.
     const agents = await this.agentsService.findAll({ language, isActive: true }, tx);
-    return agents
+    const agent = agents
       .filter((agent) => agent.openCount < agent.maxOpen)
       .sort((a, b) => a.openCount - b.openCount || a.id - b.id)
       .at(0);
+    if (!agent) return undefined;
+
+    return tx.callback.update({
+      where: { id },
+      data: { status: 'ASSIGNED', agentId: agent.id },
+      select: callbackSelect,
+    });
   }
 }
