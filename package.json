@@ -1,0 +1,13 @@
+{
+  "name": "callback-desk",
+  "private": true,
+  "workspaces": ["api", "web"],
+  "scripts": {
+    "db:reset": "npm run db:reset -w api",
+    "dev:api": "npm run start:dev -w api",
+    "dev:web": "npm run dev -w web",
+    "build": "npm run build --workspaces",
+    "lint": "npm run lint --workspaces",
+    "test": "npm test -w api"
+  }
+}

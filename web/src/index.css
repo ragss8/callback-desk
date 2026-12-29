@@ -1,0 +1,100 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #1c2430;
+  background: #f3f5f8;
+}
+body {
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: 1rem;
+}
+h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1.1rem;
+}
+section {
+  background: white;
+  border: 1px solid #d9dee6;
+  border-radius: 8px;
+  padding: 1rem;
+  margin-bottom: 1rem;
+}
+section > header,
+nav,
+.agents li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+.top {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 0 1rem;
+}
+form {
+  display: grid;
+  gap: 0.25rem;
+}
+form .error {
+  min-height: 1.2em;
+}
+input,
+select,
+button {
+  font: inherit;
+  padding: 0.4rem 0.6rem;
+}
+input[aria-invalid='true'],
+select[aria-invalid='true'] {
+  border: 1px solid #b3261e;
+}
+.error {
+  color: #b3261e;
+}
+.agents {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.agents li {
+  padding: 0.5rem 0;
+  border-bottom: 1px solid #e8ebf0;
+}
+.muted,
+small:not(.error) {
+  color: #667085;
+}
+.scroll {
+  overflow-x: auto;
+  margin-bottom: 1rem;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+th,
+td {
+  text-align: left;
+  padding: 0.5rem;
+  border-bottom: 1px solid #e8ebf0;
+  white-space: nowrap;
+}
+.name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 8rem;
+}
+.status {
+  padding: 0.1rem 0.5rem;
+  border-radius: 4px;
+}
+.WAITING {
+  background: #fff0c9;
+}
+.ASSIGNED {
+  background: #d9e8ff;
+}
+.DONE {
+  background: #dcf3e1;
+}
