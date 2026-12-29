@@ -17,7 +17,6 @@ beforeAll(async () => {
   api = request(app.getHttpServer());
 });
 beforeEach(async () => {
-  await prisma.callbackEvent.deleteMany();
   await prisma.callback.deleteMany();
 });
 afterAll(() => app.close());
@@ -28,12 +27,7 @@ const create = (language = 'hindi') =>
   api.post('/callbacks').send({ ...ravi, language, requestKey: crypto.randomUUID() });
 async function createWaiting(language = 'hindi') {
   const { id } = await prisma.callback.create({
-    data: {
-      ...ravi,
-      language,
-      requestKey: crypto.randomUUID(),
-      events: { create: { type: 'CREATED' } },
-    },
+    data: { ...ravi, language, requestKey: crypto.randomUUID() },
   });
   return id;
 }
@@ -41,10 +35,6 @@ const createManyWaiting = (count: number, language?: string) =>
   Promise.all(Array.from({ length: count }, () => createWaiting(language)));
 const assign = (id: number) => api.post(`/callbacks/${id}/assign`);
 const complete = (id: number) => api.post(`/callbacks/${id}/complete`);
-const eventTypes = async (id: number) =>
-  (
-    await prisma.callbackEvent.findMany({ where: { callbackId: id }, orderBy: { id: 'asc' } })
-  ).map((event) => event.type);
 const openCounts = async () =>
   (await api.get('/agents').expect(200)).body.map((a: { openCount: number }) => a.openCount);
 const tally = (responses: request.Response[]) =>
@@ -63,14 +53,12 @@ describe('create', () => {
       agentId: 1,
       createdAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
     });
-    expect(await eventTypes(body.id)).toEqual(['CREATED', 'ASSIGNED']);
   });
 
   it('leaves the new callback waiting when nobody is free', async () => {
     await create('kannada').expect(201);
     const { body } = await create('kannada').expect(201);
     expect(body).toMatchObject({ status: 'WAITING', agentId: null });
-    expect(await eventTypes(body.id)).toEqual(['CREATED']);
   });
 
   it.each([
@@ -97,7 +85,6 @@ describe('create', () => {
     expect(tally(responses)).toEqual({ 201: 1, 200: 19 });
     expect(new Set(responses.map((r) => r.body.id)).size).toBe(1);
     expect(await prisma.callback.count()).toBe(1);
-    expect(await prisma.callbackEvent.count()).toBe(2);
   });
 });
 
@@ -134,14 +121,12 @@ describe('assign and complete', () => {
     expect((await assign(second).expect(409)).body.code).toBe('NO_AGENT_AVAILABLE');
 
     await complete(first).expect(200);
-    expect(await eventTypes(second)).toEqual(['CREATED']);
     expect(await openCounts()).toEqual([0, 0, 0, 0, 0]);
 
     expect((await assign(second).expect(200)).body).toMatchObject({ status: 'ASSIGNED', agentId: 4 });
-    expect(await eventTypes(second)).toEqual(['CREATED', 'ASSIGNED']);
   });
 
-  it('allows only WAITING to ASSIGNED to DONE and records each step', async () => {
+  it('allows only WAITING to ASSIGNED to DONE', async () => {
     const id = await createWaiting();
     expect((await complete(id).expect(409)).body.code).toBe('NOT_ASSIGNED');
     await assign(id).expect(200);
@@ -149,7 +134,6 @@ describe('assign and complete', () => {
     expect((await complete(id).expect(200)).body).toMatchObject({ status: 'DONE', agentId: 1 });
     expect((await complete(id).expect(409)).body.code).toBe('NOT_ASSIGNED');
     expect((await assign(id).expect(409)).body.code).toBe('ALREADY_ASSIGNED');
-    expect(await eventTypes(id)).toEqual(['CREATED', 'ASSIGNED', 'COMPLETED']);
   });
 
   it('returns 404 for an unknown callback', async () => {
@@ -179,7 +163,6 @@ describe('simultaneous requests', () => {
     const id = await createWaiting('kannada');
     const responses = await Promise.all(Array.from({ length: 20 }, () => assign(id)));
     expect(tally(responses)).toEqual({ 200: 1, ALREADY_ASSIGNED: 19 });
-    expect(await eventTypes(id)).toEqual(['CREATED', 'ASSIGNED']);
   });
 
   it('completes one callback once when 20 requests arrive for it', async () => {
@@ -187,6 +170,5 @@ describe('simultaneous requests', () => {
     await assign(id);
     const responses = await Promise.all(Array.from({ length: 20 }, () => complete(id)));
     expect(tally(responses)).toEqual({ 200: 1, NOT_ASSIGNED: 19 });
-    expect(await eventTypes(id)).toEqual(['CREATED', 'ASSIGNED', 'COMPLETED']);
   });
 });

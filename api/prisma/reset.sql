@@ -1,4 +1,4 @@
-TRUNCATE callback_events, callbacks, agents RESTART IDENTITY;
+TRUNCATE callbacks, agents RESTART IDENTITY;
 
 INSERT INTO agents (id, name, language, is_active, max_open) VALUES
   (1, 'Asha',   'hindi',   true,  2),

@@ -22,26 +22,30 @@ export class CallbacksService {
     private readonly agentsService: AgentsService,
   ) {}
 
-  async create({ customerName, phone, language, requestKey }: CreateCallbackDto) {
+  async create(dto: CreateCallbackDto) {
     try {
-      const callback = await this.prisma.callback.create({
-        data: {
-          customerName,
-          phone,
-          language,
-          requestKey,
-          events: { create: { type: 'CREATED' } },
-        },
-        select: callbackSelect,
+      const callback = await this.prisma.$transaction(async (tx) => {
+        const waiting = await tx.callback.create({
+          data: {
+            customerName: dto.customerName,
+            phone: dto.phone,
+            language: dto.language,
+            requestKey: dto.requestKey,
+          },
+          select: callbackSelect,
+        });
+        await this.lockLanguage(dto.language, tx);
+        const assigned = await this.assignFreeAgent(waiting.id, dto.language, tx);
+        return assigned ?? waiting;
       });
       return { callback, created: true };
-    } catch (error) {
-      const isDuplicate =
-        error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
-      if (!isDuplicate) throw error;
+    } catch (error: any) {
+      // Handle duplicate requestKey error (P2002) by returning the existing callback instead of throwing an error.
+      if (error.code !== 'P2002') throw error;
 
+      // Return the existing callback with the same requestKey instead of throwing an error.
       const callback = await this.prisma.callback.findUniqueOrThrow({
-        where: { requestKey },
+        where: { requestKey: dto.requestKey },
         select: callbackSelect,
       });
       return { callback, created: false };
@@ -68,19 +72,15 @@ export class CallbacksService {
         });
       }
 
-      const agent = await this.agentsService.pickFree(callback.language, tx);
-      if (!agent) {
+      const assigned = await this.assignFreeAgent(id, callback.language, tx);
+      if (!assigned) {
         throw new ConflictException({
           code: 'NO_AGENT_AVAILABLE',
           message: `No ${callback.language} agent is free right now. The callback is still waiting.`,
         });
       }
 
-      return tx.callback.update({
-        where: { id },
-        data: { status: 'ASSIGNED', agentId: agent.id, events: { create: { type: 'ASSIGNED' } } },
-        select: callbackSelect,
-      });
+      return assigned;
     });
   }
 
@@ -96,20 +96,56 @@ export class CallbacksService {
 
       return tx.callback.update({
         where: { id },
-        data: { status: 'DONE', events: { create: { type: 'COMPLETED' } } },
+        data: { status: 'DONE' },
         select: callbackSelect,
       });
     });
   }
 
-  // No change, only a lock: a second request for this callback waits here.
-  private async lockCallback(id: number, tx: Prisma.TransactionClient) {
-    const [callback] = await tx.callback.updateManyAndReturn({
+  private async assignFreeAgent(id: number, language: string, tx: Prisma.TransactionClient) {
+    const agent = await this.pickFree(language, tx);
+    if (!agent) return undefined;
+
+    return tx.callback.update({
       where: { id },
-      data: { agentId: { increment: 0 } },
+      data: { status: 'ASSIGNED', agentId: agent.id },
+      select: callbackSelect,
+    });
+  }
+
+  // Reads the callback again after the lock, because its status may have changed while waiting.
+  private async lockCallback(id: number, tx: Prisma.TransactionClient) {
+    const callback = await tx.callback.findUnique({ where: { id }, select: { language: true } });
+    if (!callback) throw new NotFoundException('Callback not found');
+
+    await this.lockLanguage(callback.language, tx);
+    return tx.callback.findUniqueOrThrow({
+      where: { id },
       select: { status: true, language: true },
     });
-    if (!callback) throw new NotFoundException('Callback not found');
-    return callback;
+  }
+
+  // Locks the language for the first agent found with that language by incrementing maxOpen by 0.
+  private async lockLanguage(language: string, tx: Prisma.TransactionClient) {
+    const agent = await tx.agent.findFirst({
+      where: { language },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+    });
+    if (!agent) return;
+
+    await tx.agent.update({
+      where: { id: agent.id },
+      data: { maxOpen: { increment: 0 } },
+    });
+  }
+
+  // Picks a free agent for the given language with the fewest open callbacks.
+  private async pickFree(language: string, tx: Prisma.TransactionClient) {
+    const agents = await this.agentsService.findAll({ language, isActive: true }, tx);
+    return agents
+      .filter((agent) => agent.openCount < agent.maxOpen)
+      .sort((a, b) => a.openCount - b.openCount || a.id - b.id)
+      .at(0);
   }
 }

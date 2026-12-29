@@ -78,7 +78,7 @@ that lock before they check anything, so requests for the same language go one a
 2. Read the callback's status. If it is not `WAITING`, return `ALREADY_ASSIGNED`.
 3. Count open callbacks and pick the agent. Under `READ COMMITTED` (the PostgreSQL default) each query
    sees everything committed so far, so the count includes the request we just waited for.
-4. Update the callback and add its history event, then commit. If anything fails, neither is saved.
+4. Update the callback and commit.
 
 **Complete** takes the same lock, checks the callback is `ASSIGNED` and marks it `DONE`, so 20 clicks
 complete it once.
@@ -129,7 +129,8 @@ than fails.
 - **Live updates.** The screen reloads after your own actions and when you return to the tab, not the
   moment someone else changes something. I would add
   polling first, then server-sent events if polling is not enough.
-- **Reading the history.** Every change is saved in the events table, but no endpoint or page shows it.
+- **Callback history** and `GET /callbacks/:id/events`. I would add an events table and write one row in the
+  same transaction as each change.
 - **Tests for the React screen.** The automated tests cover the API only.
 - Login, deployment and rate limiting, which the brief excludes or does not ask for.
 # callback-desk

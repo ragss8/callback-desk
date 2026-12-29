@@ -13,12 +13,6 @@ enum CallbackStatus {
   DONE
 }
 
-enum EventType {
-  CREATED
-  ASSIGNED
-  COMPLETED
-}
-
 model Agent {
   id        Int        @id
   name      String
@@ -31,28 +25,16 @@ model Agent {
 }
 
 model Callback {
-  id           Int             @id @default(autoincrement())
-  customerName String          @map("customer_name")
+  id           Int            @id @default(autoincrement())
+  customerName String         @map("customer_name")
   phone        String
   language     String
-  requestKey   String          @unique @map("request_key")
-  status       CallbackStatus  @default(WAITING)
-  agentId      Int?            @map("agent_id")
-  agent        Agent?          @relation(fields: [agentId], references: [id])
-  createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
-  events       CallbackEvent[]
+  requestKey   String         @unique @map("request_key")
+  status       CallbackStatus @default(WAITING)
+  agentId      Int?           @map("agent_id")
+  agent        Agent?         @relation(fields: [agentId], references: [id])
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@index([status, id])
   @@map("callbacks")
-}
-
-model CallbackEvent {
-  id         Int       @id @default(autoincrement())
-  callbackId Int       @map("callback_id")
-  callback   Callback  @relation(fields: [callbackId], references: [id])
-  type       EventType
-  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-
-  @@index([callbackId, id])
-  @@map("callback_events")
 }
